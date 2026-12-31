@@ -1,0 +1,127 @@
+# Visionect Software Suite (VSS) — сервер для e-ink устройств Joan / Visionect.
+#
+# 7.6.5 — последняя версия ДО обязательных лицензий (они введены в 7.7.0).
+# Работает без VSS_LICENSE_ID и без лимита числа устройств.
+# Чтобы перейти на актуальную версию с триалом — поменяйте VSS_IMAGE в .env
+# и раскомментируйте VSS_LICENSE_ID.
+
+services:
+  vserver3:
+    container_name: vss
+    image: ${VSS_IMAGE}
+    privileged: true
+    ulimits:
+      core: 0
+    depends_on:
+      redis:
+        condition: service_started
+      postgres_db:
+        condition: service_healthy
+    cap_add:
+      - MKNOD
+      - SYS_ADMIN
+    devices:
+      - "/dev/fuse:/dev/fuse"
+    restart: always
+    # links — как в официальном compose: алиасы postgres/redis для переменных окружения vss
+    links:
+      - "postgres_db:postgres"
+      - "redis:redis"
+    ports:
+      - "8081:8081"     # веб-интерфейс (http://<IP_сервера>:8081)
+      - "11113:11113"   # сюда подключаются устройства
+    environment:
+      - DB2_1_PORT_5432_TCP_ADDR=postgres
+      - DB2_1_PORT_5432_TCP_USER=visionect
+      - DB2_1_PORT_5432_TCP_PASS=${POSTGRES_PASSWORD}
+      - DB2_1_PORT_5432_TCP_DB=koala
+      - REDIS_ADDRESS=redis:6379
+      - VISIONECT_SERVER_ADDRESS=localhost
+      # Нужен только для VSS >= 7.7.0 (триал выдаётся на новый инстанс, дальше — платная лицензия).
+      # - VSS_LICENSE_ID=dummy
+    volumes:
+      - /dev/shm:/dev/shm
+      - ./logs:/var/log/vss
+      - vss_config:/opt/visionect/vss/config
+      - vss_devices:/opt/visionect/vss/devices
+      - vss_certs:/opt/visionect/vss/certs
+      - vss_ac_apps:/opt/visionect/vss/ac_apps
+      - vss_fonts:/usr/share/fonts/truetype/customfonts
+
+  postgres_db:
+    container_name: pdb
+    image: ${PG_IMAGE}
+    restart: always
+    # порт 5432 наружу не публикуем — VSS ходит по внутренней сети compose
+    environment:
+      - POSTGRES_USER=visionect
+      - POSTGRES_DB=koala
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U visionect -d koala"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    container_name: vss-redis
+    image: ${REDIS_IMAGE}
+    restart: always
+
+  # Страница для Joan с данными Home Assistant: статичный HTML без JS, резиновая вёрстка (rem от
+  # ширины вьюпорта). Порты наружу не публикуются — VSS ходит на http://joan-page:8080/?uuid=…
+  # внутри сети compose. Все переменные — с значениями по умолчанию, см. .env.example.
+  joan-page:
+    container_name: joan-page
+    image: python:3.12-slim
+    restart: always
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - HA_URL=${HA_URL:-http://host.docker.internal:8123}
+      - HA_TOKEN=${HA_TOKEN:-}
+      - WEATHER_ENTITY=${WEATHER_ENTITY:-}
+      - INDOOR_ENTITIES=${INDOOR_ENTITIES:-}
+      - ENTITIES=${ENTITIES:-}
+      - CALENDAR_ENTITIES=${CALENDAR_ENTITIES:-}
+      - FORECAST_SOURCE=${FORECAST_SOURCE:-auto}
+      - FORECAST_DAYS=${FORECAST_DAYS:-4}
+      - HOURLY_HOURS=${HOURLY_HOURS:-6}
+      - EVENT_DAYS=${EVENT_DAYS:-7}
+      - WIND_UNIT=${WIND_UNIT:-m/s}
+      - TZ_NAME=${TZ_NAME:-Europe/Moscow}
+      - CACHE_TTL=${CACHE_TTL:-60}
+      - VSS_URL=${VSS_URL:-http://vss:8081}
+      - VSS_API_KEY=${VSS_API_KEY:-}
+      - VSS_API_SECRET=${VSS_API_SECRET:-}
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ./joan_page.py:/app/joan_page.py:ro
+    command: ["python3", "/app/joan_page.py"]
+    # Сервису ничего не нужно писать — закрываем наглухо.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # Для просмотра страницы из браузера в LAN раскомментировать:
+    # ports:
+    #   - "8090:8080"
+
+volumes:
+  vss_config:
+  vss_devices:
+  vss_certs:
+  vss_ac_apps:
+  vss_fonts:
