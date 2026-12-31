@@ -45,7 +45,7 @@ VSS API `GET /api/device/{uuid}` (battery, API key). Devices connect to the gate
 | `docker-compose.yml` | the whole stack (same file on the server in `/srv/vss`) |
 | `.env.example` | every variable with comments; the real `.env` lives only on the server |
 | `joan_page.py` | the page service: HTTP server + CLI for checks (mounted into the container as is) |
-| `selftest_joan_page.py` | 0 checks on mocks, no network or servers needed |
+| `selftest_joan_page.py` | 85 checks on mocks (HA/Open-Meteo/VSS data, HMAC, CLI, garbage input), no network or servers needed |
 | `.github/workflows/ci.yml` | selftest + compose validation on every push |
 | `.gitignore` | excludes `.env`, data, Python cache |
 | `docs/` | photos: the device with the page, live preview from the VSS UI |
@@ -294,7 +294,7 @@ mounted into the container as is and delivered to the server with one heredoc. C
 verified without network or servers:
 
 ```bash
-python3 selftest_joan_page.py     # 0 checks: HA/Open-Meteo/VSS mocks, HMAC vector, REST, CLI, garbage data
+python3 selftest_joan_page.py     # 85 checks: HA/Open-Meteo/VSS mocks, HMAC vector, REST, CLI, garbage data
 python3 -m py_compile joan_page.py
 docker compose --env-file .env.example config -q   # without .env compose complains about unset variables
 ```

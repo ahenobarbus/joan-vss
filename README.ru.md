@@ -41,11 +41,11 @@ VSS API `GET /api/device/{uuid}` (заряд батареи, API key). Устр�
 
 | Файл | Назначение |
 |---|---|
-| `README.md` | этот файл |
+| `README.md` / `README.ru.md` | документация: английская и русская (этот файл) |
 | `docker-compose.yml` | весь стек (на сервере — тот же файл в `/srv/vss`) |
 | `.env.example` | все переменные с комментариями; реальный `.env` — только на сервере в `/srv/vss` |
 | `joan_page.py` | сервис страницы: HTTP-сервер + CLI для проверки (тот же файл смонтирован в контейнер) |
-| `selftest_joan_page.py` | 0 проверок скрипта на моках (данные HA/Open-Meteo/VSS, HMAC, CLI, устойчивость к мусору), без сети и серверов |
+| `selftest_joan_page.py` | 85 проверок скрипта на моках (данные HA/Open-Meteo/VSS, HMAC, CLI, устойчивость к мусору), без сети и серверов |
 | `.gitignore` | исключает `.env`, данные, кэш Python |
 | `docs/` | фото: устройство со страницей, живой кадр из интерфейса VSS |
 
@@ -287,7 +287,7 @@ postgres:18 с другим layout тома.
 в контейнер как есть и переносится на сервер одним heredoc'ом. Правки проверяются без сети и серверов:
 
 ```bash
-python3 selftest_joan_page.py     # 0 проверок: моки HA/Open-Meteo/VSS, HMAC-вектор, REST, CLI, мусорные данные
+python3 selftest_joan_page.py     # 85 проверок: моки HA/Open-Meteo/VSS, HMAC-вектор, REST, CLI, мусорные данные
 python3 -m py_compile joan_page.py
 docker compose --env-file .env.example config -q   # без .env compose ругается на незаданные переменные
 ```

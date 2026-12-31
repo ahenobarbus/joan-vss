@@ -4,3 +4,4 @@ pgdata/
 logs/
 backup/
 .env
+.DS_Store
