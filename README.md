@@ -10,6 +10,10 @@ battery level. Runs on any home server (Linux + Docker) next to Home Assistant.
 
 **Status:** running on two Joan 6 units (rev 2.5 B2, 1024×758 panel), December 2026.
 
+<img src="docs/joan6.jpg" alt="Joan 6 showing the page" width="600">
+
+*Joan 6 showing the page: weather, hourly and daily forecast, battery level in the header.*
+
 The repository is cloned onto the server as a whole (`/srv/vss` in the commands below); `.env` is
 filled in from `.env.example` and never committed (it is in `.gitignore`). Not affiliated with
 Visionect — see [Licenses and terms](#licenses-and-terms).
@@ -44,6 +48,7 @@ VSS API `GET /api/device/{uuid}` (battery, API key). Devices connect to the gate
 | `selftest_joan_page.py` | 0 checks on mocks, no network or servers needed |
 | `.github/workflows/ci.yml` | selftest + compose validation on every push |
 | `.gitignore` | excludes `.env`, data, Python cache |
+| `docs/` | photos: the device with the page, live preview from the VSS UI |
 
 ## Why VSS 7.6.5
 
@@ -155,6 +160,10 @@ API the field is called `Uuid`). Without `uuid` everything is the same except th
 
 Unavailable entities (`unavailable`/`unknown`) are skipped (visible in `--test`). If there is a
 calendar or sensors, a "dense" mode kicks in (`html.dense`, scale 0.85).
+
+<img src="docs/page-live-preview.png" alt="Live preview of the page in the VSS web UI" width="600">
+
+*Live preview in the VSS web UI (1024×758).*
 
 **Layout.** All sizes are in `rem` relative to `html{font-size:2vw}` (1rem = 2 % of the viewport
 width), the body is `100vw×100vh`, sections are stretched over the height
