@@ -107,7 +107,7 @@ checks = {
     "сенсоры": "ИБП" in out and "100 %" in out,
     "ошибка недоступного сенсора": "sensor.outside" not in out,   # unavailable молча пропускается
     "ошибка отсутствующей сущности": "sensor.nope: нет такой сущности" in out,
-    "восход/закат": "восход 09:03 · закат 16:58" in out,
+    "солнце: восход–закат компактно": "солнце 09:03–16:58" in out and "восход" not in out,
     "резиновая страница 100vw/100vh + rem от 2vw": "width:100vw;height:100vh" in out and "html{font-size:2vw}" in out and "width:800px" not in out,
     "иконки: размер задаёт CSS (hc / не hc)": ".hc .i{width:2.625rem" in out and ".fc:not(.hc) .i{width:3.75rem" in out and 'class="fc hc"' in out,
     "нет скриптов": "<script" not in out,

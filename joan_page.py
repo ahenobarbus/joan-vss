@@ -722,7 +722,7 @@ def render(d):
         rise, _ = _parse_dt(sn.get("next_rising"), now.tzinfo)
         set_, _ = _parse_dt(sn.get("next_setting"), now.tzinfo)
         if rise and set_:
-            sub.append(f"восход {rise:%H:%M} · закат {set_:%H:%M}")
+            sub.append(f"солнце {rise:%H:%M}–{set_:%H:%M}")
         blocks.append(
             f"<div class=\"wx\"><span class=\"temp\">{esc(fmt_temp(a.get('temperature')))}</span>"
             f"{icon(cond_icon(cond), 100)}"
