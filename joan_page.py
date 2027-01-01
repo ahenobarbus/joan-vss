@@ -176,6 +176,8 @@ def get_tz():
 
 
 # WMO weather code → условие в терминах HA
+_FEELS = {"v": None, "at": 0.0}   # apparent_temperature из Open-Meteo (current)
+
 WMO = {0: "sunny", 1: "partlycloudy", 2: "partlycloudy", 3: "cloudy", 45: "fog", 48: "fog",
        51: "rainy", 53: "rainy", 55: "rainy", 56: "rainy", 57: "rainy",
        61: "rainy", 63: "rainy", 65: "rainy", 66: "rainy", 67: "rainy",
@@ -196,9 +198,13 @@ def _openmeteo_get(params):
     req = urllib.request.Request(f"{OPENMETEO_URL}?{q}", headers={"User-Agent": "joan-page/1.0"})
     try:
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
-            return json.loads(resp.read().decode("utf-8", "replace"))
+            data = json.loads(resp.read().decode("utf-8", "replace"))
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise HaError(f"Open-Meteo недоступен: {e}")
+    cur = data.get("current") or {}
+    if cur.get("apparent_temperature") is not None:
+        _FEELS.update(v=cur["apparent_temperature"], at=time.time())
+    return data
 
 
 def openmeteo_daily(days):
@@ -212,8 +218,10 @@ def openmeteo_daily(days):
 
 
 def openmeteo_hourly(hours, tz, now):
-    """Почасовой прогноз Open-Meteo: следующие `hours` целых часов после текущего."""
-    h = _openmeteo_get({"hourly": "temperature_2m,precipitation_probability,weather_code",
+    """Почасовой прогноз Open-Meteo: следующие `hours` целых часов после текущего.
+    Заодно забирает current.apparent_temperature («ощущается») для текущей погоды."""
+    h = _openmeteo_get({"current": "temperature_2m,apparent_temperature",
+                        "hourly": "temperature_2m,precipitation_probability,weather_code",
                         "forecast_hours": min(48, hours + 24)}).get("hourly") or {}
     times = h.get("time") or []
     temps = h.get("temperature_2m") or []
@@ -466,11 +474,25 @@ def load(now=None):
     indoor = [x for x in (pick(e) for e in INDOOR) if x]
     sensors = [x for x in (pick(e) for e in ENTITIES) if x]
 
+    feels, feels_src = None, ""
+    if weather:
+        a = weather.get("attributes") or {}
+        if a.get("apparent_temperature") is not None:          # 1) отдаёт сама интеграция HA
+            feels, feels_src = a["apparent_temperature"], "HA"
+        elif _FEELS["v"] is not None and time.time() - _FEELS["at"] < max(CACHE_TTL, 600):
+            feels, feels_src = _FEELS["v"], "Open-Meteo"        # 2) посчитал Open-Meteo (с радиацией)
+        else:                                                 # 3) формула Стедмана по данным HA
+            w = wind_to_ms(a.get("wind_speed"), a.get("wind_speed_unit"))
+            w = 0.0 if w is None else w
+            fl = feels_like(a.get("temperature"), a.get("humidity"), w)
+            if fl is not None:
+                feels, feels_src = fl, "формула"
+
     return {"now": now, "weather": weather, "forecast": forecast[:FORECAST_DAYS],
             "events": events, "indoor": indoor, "sensors": sensors, "errors": errors,
             "skipped": skipped, "sun": (sun or {}).get("attributes") or {},
             "fc_source": fc_source, "fc_note": fc_note,
-            "hourly": hourly, "hc_source": hc_source}
+            "hourly": hourly, "hc_source": hc_source, "feels": feels, "feels_src": feels_src}
 
 
 _cache = {"at": 0.0, "data": None}
@@ -519,9 +541,12 @@ def esc(s):
 def fmt_temp(v):
     """Чистый текст (без экранирования): −4° | 3° | — при отсутствии/мусоре."""
     try:
-        n = int(round(float(v)))
+        x = float(v)
     except (TypeError, ValueError, OverflowError):
         return "—"
+    if not math.isfinite(x):
+        return "—"
+    n = int(math.floor(x + 0.5)) if x >= 0 else int(math.ceil(x - 0.5))   # арифметическое, не банковское
     return ("−" if n < 0 else "") + str(abs(n)) + "°"
 
 
@@ -534,18 +559,38 @@ def fmt_pop(pp):
     return f"{n}%" if n >= 10 else " "
 
 
-def fmt_wind(speed, unit):
-    """Скорость ветра → строка в WIND_UNIT (default м/с). HA отдаёт km/h, m/s, mph, kn."""
+_TO_MS = {"km/h": 1 / 3.6, "kmh": 1 / 3.6, "kph": 1 / 3.6, "mph": 0.44704,
+          "kn": 0.514444, "kt": 0.514444, "knots": 0.514444, "ft/s": 0.3048, "fps": 0.3048}
+
+
+def wind_to_ms(speed, unit):
+    """Скорость ветра в м/с или None. Неизвестная единица считается м/с."""
     try:
         v = float(speed)
     except (TypeError, ValueError, OverflowError):
+        return None
+    return v * _TO_MS.get((unit or "").strip().lower(), 1.0) if math.isfinite(v) else None
+
+
+def feels_like(temp, humidity, wind_ms):
+    """«Ощущается как» — Australian Apparent Temperature (Steadman, BOM):
+    AT = T + 0.33·e − 0.70·v − 4,  e = RH/100·6.105·exp(17.27T/(237.7+T)) [гПа], v — м/с.
+    Работает во всём диапазоне: при жаре учитывает влажность, при холоде — ветер."""
+    try:
+        t, rh, v = float(temp), float(humidity), float(wind_ms)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not all(math.isfinite(x) for x in (t, rh, v)):
+        return None
+    e = rh / 100.0 * 6.105 * math.exp(17.27 * t / (237.7 + t))
+    return t + 0.33 * e - 0.70 * v - 4.0
+
+
+def fmt_wind(speed, unit):
+    """Скорость ветра → строка в WIND_UNIT (default м/с). HA отдаёт km/h, m/s, mph, kn."""
+    v = wind_to_ms(speed, unit)
+    if v is None:
         return "—"
-    if not math.isfinite(v):
-        return "—"
-    u = (unit or "").strip().lower()
-    to_ms = {"km/h": 1 / 3.6, "kmh": 1 / 3.6, "kph": 1 / 3.6, "mph": 0.44704,
-             "kn": 0.514444, "kt": 0.514444, "knots": 0.514444, "ft/s": 0.3048, "fps": 0.3048}
-    v = v * to_ms.get(u, 1.0)            # неизвестная единица считаем м/с
     if WIND_UNIT in ("km/h", "kmh", "kph"):
         v, out = v * 3.6, "км/ч"
     else:
@@ -667,8 +712,8 @@ def render(d):
         a = w.get("attributes") or {}
         cond = w.get("state")
         sub = []
-        if a.get("apparent_temperature") is not None:
-            sub.append(f"ощущается {fmt_temp(a['apparent_temperature'])}")
+        if d.get("feels") is not None:
+            sub.append(f"ощущается {fmt_temp(d['feels'])}")
         if a.get("humidity") is not None:
             sub.append(f"влажность {a['humidity']}%")
         if a.get("wind_speed") is not None:
@@ -844,6 +889,8 @@ def main_cli(mode, now=None):
         a = w.get("attributes") or {}
         print(f"Погода {WEATHER_ENTITY}: {w.get('state')} {fmt_temp(a.get('temperature'))}, "
               f"дней прогноза: {len(d['forecast'])}" + (f" (источник: {d['fc_source']})" if d['forecast'] else ""))
+        if d.get("feels") is not None:
+            print(f"Ощущается: {fmt_temp(d['feels'])} (источник: {d['feels_src']})")
     if d.get("fc_note"):
         print("прогноз:", d["fc_note"], "→ fallback Open-Meteo" if d["forecast"] else "")
     hc = d.get("hourly") or []

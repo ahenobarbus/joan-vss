@@ -154,7 +154,7 @@ checks["--test печатает почасовой"] = "Почасовой (HA):
 
 # --- сценарий B: HA не отдаёт прогноз (400) → fallback Open-Meteo, без ошибки на странице
 OPENMETEO = [{"date": "2026-12-31", "condition": "rain", "temperature": 3.2, "templow": 1.0},
-             {"date": "2027-01-01", "condition": "partlycloudy", "temperature": 2.0, "templow": -2.5},
+             {"date": "2027-01-01", "condition": "partlycloudy", "temperature": 2.0, "templow": -2.0},
              {"date": "2027-01-02", "condition": "sunny", "temperature": 0.5, "templow": -4.0}]
 
 
@@ -173,7 +173,7 @@ checks["B: источник Open-Meteo"] = d2["fc_source"] == "Open-Meteo" and l
 checks["B: почасовой Open-Meteo"] = d2["hc_source"] == "Open-Meteo" and len(d2["hourly"]) == 6 and "Ближайшие часы" in out2
 checks["B: без ошибок на странице"] = not any(("Прогноз" in e or "Open-Meteo" in e) for e in d2["errors"]) and "get_forecasts" not in out2 and "Open-Meteo" not in out2
 checks["B: прогноз отрендерен"] = daily_days(out2) == 3 and "Сегодня" in out2 and "Завтра" in out2
-checks["B: температура из open-meteo"] = "3° / 1°" in out2 and "−3°" not in out2
+checks["B: температура из open-meteo"] = "3° / 1°" in out2 and "2° / −2°" in out2 and "−8°" not in out2
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     jp.main_cli("--test", now=NOW)
@@ -305,6 +305,7 @@ jp.datetime = _real_dt
 
 # --- ревью: устойчивость к мусорным данным и внутренним ошибкам
 checks["fmt_temp(None/inf/мусор) → —"] = (jp.fmt_temp(None), jp.fmt_temp("inf"), jp.fmt_temp("x"), jp.fmt_temp(-2.6)) == ("—", "—", "—", "−3°")
+checks["fmt_temp: арифметическое округление"] = (jp.fmt_temp(2.5), jp.fmt_temp(-2.5), jp.fmt_temp(3.5), jp.fmt_temp(-0.5)) == ("3°", "−3°", "4°", "−1°")
 checks["fmt_wind(None) → —"] = jp.fmt_wind(None, "km/h") == "—" and jp.fmt_wind("inf", "m/s") == "—"
 checks["fmt_pop(inf) → пусто"] = jp.fmt_pop("inf") == " "
 d_none = jp.load(now=NOW)
@@ -332,6 +333,33 @@ jp._request = lambda path, payload=None: [{"entity_id": "a.x"}, {"no_id": 1}, "j
 checks["ha_states: мусорные строки пропускаются"] = jp.ha_states() == {"a.x": {"entity_id": "a.x"}}
 jp._request = _orig_req
 checks["без fullwidth-скобок"] = "（" not in pathlib.Path("joan_page.py").read_text(encoding="utf-8")
+# --- «ощущается как»: три источника по приоритету (HA → Open-Meteo → формула Стедмана)
+fl = jp.feels_like(4, 91, 5.8); fl2 = jp.feels_like(30, 40, 1.0); fl3 = jp.feels_like(-10, 80, 8.0)
+checks["feels_like: Стедман (холод+ветер / жара / мороз)"] = abs(fl - (-1.6)) < 0.2 and abs(fl2 - 30.9) < 0.2 and abs(fl3 - (-18.8)) < 0.3
+checks["feels_like: мусор → None"] = jp.feels_like(None, 91, 5) is None and jp.feels_like("inf", 1, 1) is None
+checks["wind_to_ms"] = abs(jp.wind_to_ms(20.5, "km/h") - 5.694) < 0.01 and jp.wind_to_ms("x", "km/h") is None
+checks["ощущается: приоритет атрибута HA"] = d["feels"] == -9 and d["feels_src"] == "HA"
+jp._FEELS.update(v=2.5, at=__import__("time").time())
+_orig_om_hourly = jp.openmeteo_hourly
+jp._FEELS.update(v=None, at=0.0)
+# погода без apparent_temperature → формула (T −4.3, RH 82, ветер 3.2 м/с → ≈ −9.3)
+states_noattr = [{**x, "attributes": {k: v for k, v in x.get("attributes", {}).items() if k != "apparent_temperature"}} if x["entity_id"] == "weather.forecast_home" else x for x in STATES]
+_orig_fake = fake_request
+jp._request = lambda path, payload=None: states_noattr if path == "/api/states" else _orig_fake(path, payload)
+d_f = jp.load(now=NOW)
+checks["ощущается: формула по данным HA"] = d_f["feels_src"] == "формула" and abs(d_f["feels"] - (-9.34)) < 0.2 and "ощущается −9°" in jp.render(d_f)
+jp._FEELS.update(v=2.5, at=__import__("time").time())
+d_o = jp.load(now=NOW)
+checks["ощущается: Open-Meteo current"] = d_o["feels_src"] == "Open-Meteo" and d_o["feels"] == 2.5 and "ощущается 3°" in jp.render(d_o)
+jp._FEELS.update(v=None, at=0.0)
+jp._request = _orig_fake
+out_nofl = jp.render({**d, "feels": None})
+checks["ощущается: нет данных → нет строки"] = "ощущается" not in out_nofl
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    jp.main_cli("--test", now=NOW)
+checks["--test печатает ощущается + источник"] = "Ощущается: −9° (источник: HA)" in buf.getvalue()
+
 bad = [k for k, v in checks.items() if not v]
 for k, v in checks.items():
     print(("ok   " if v else "FAIL ") + k)

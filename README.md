@@ -45,7 +45,7 @@ VSS API `GET /api/device/{uuid}` (battery, API key). Devices connect to the gate
 | `docker-compose.yml` | the whole stack (same file on the server in `/srv/vss`) |
 | `.env.example` | every variable with comments; the real `.env` lives only on the server |
 | `joan_page.py` | the page service: HTTP server + CLI for checks (mounted into the container as is) |
-| `selftest_joan_page.py` | 85 checks on mocks (HA/Open-Meteo/VSS data, HMAC, CLI, garbage input), no network or servers needed |
+| `selftest_joan_page.py` | 94 checks on mocks (HA/Open-Meteo/VSS data, HMAC, CLI, garbage input), no network or servers needed |
 | `.github/workflows/ci.yml` | selftest + compose validation on every push |
 | `.gitignore` | excludes `.env`, data, Python cache |
 | `docs/` | photos: the device with the page, live preview from the VSS UI |
@@ -150,7 +150,7 @@ API the field is called `Uuid`). Without `uuid` everything is the same except th
 | Section | Source | Notes |
 |---|---|---|
 | Header: date, battery (icon + %, bolt while charging), "Updated HH:MM" | VSS API `GET /api/device/{uuid}` → `Status.Battery`, `Status.IsCharging`/`State` | cached for `CACHE_TTL` |
-| Weather: temperature, icon, condition, feels-like/humidity/wind/sunrise-sunset | `WEATHER_ENTITY` (current), `sun.sun` | wind converted to `WIND_UNIT` (HA reports km/h) |
+| Weather: temperature, icon, condition, feels-like/humidity/wind/sunrise-sunset | `WEATHER_ENTITY` (current), `sun.sun`; feels-like — see below | wind converted to `WIND_UNIT` (HA reports km/h) |
 | "At home": up to 3 sensors | `INDOOR_ENTITIES` | right of the weather; when empty the weather spans the full width |
 | Next hours: time, icon, temperature, precipitation probability (≥10 %) | HA `weather.get_forecasts` hourly → Open-Meteo fallback | `HOURLY_HOURS` columns starting from the next full hour |
 | Next days: day, icon, min/max | HA daily → Open-Meteo fallback | `FORECAST_DAYS` |
@@ -164,6 +164,14 @@ calendar or sensors, a "dense" mode kicks in (`html.dense`, scale 0.85).
 <img src="docs/page-live-preview.png" alt="Live preview of the page in the VSS web UI" width="600">
 
 *Live preview in the VSS web UI (1024×758).*
+
+**Feels like.** Three sources in order of priority: the `apparent_temperature` attribute of the HA
+weather entity (met.no does not provide one); `current.apparent_temperature` from Open-Meteo
+(Steadman's model including solar radiation, fetched together with the hourly forecast); otherwise
+the Australian Apparent Temperature computed from HA data — `AT = T + 0.33·e − 0.70·v − 4`, where
+`e = RH/100 · 6.105 · exp(17.27T/(237.7+T))` is the vapour pressure in hPa and `v` is the wind speed
+in m/s (humidity lowers the perceived temperature in heat, wind raises the chill in cold).
+`--test` prints which source is in use.
 
 **Layout.** All sizes are in `rem` relative to `html{font-size:2vw}` (1rem = 2 % of the viewport
 width), the body is `100vw×100vh`, sections are stretched over the height
@@ -294,7 +302,7 @@ mounted into the container as is and delivered to the server with one heredoc. C
 verified without network or servers:
 
 ```bash
-python3 selftest_joan_page.py     # 85 checks: HA/Open-Meteo/VSS mocks, HMAC vector, REST, CLI, garbage data
+python3 selftest_joan_page.py     # 94 checks: HA/Open-Meteo/VSS mocks, HMAC vector, REST, CLI, garbage data
 python3 -m py_compile joan_page.py
 docker compose --env-file .env.example config -q   # without .env compose complains about unset variables
 ```
